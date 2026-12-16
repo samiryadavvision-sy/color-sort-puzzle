@@ -4,8 +4,14 @@ import {
   COIN_PRICES,
   ITEM_COLORS,
   PRIVACY_URL,
-  TIME_RUSH_EXTRA_SECONDS,
+  TIME_RUSH_AD_BONUS_SECONDS,
 } from '../config';
+import {
+  resolveMockInterstitial,
+  resolveMockRewarded,
+  subscribeMockAds,
+  type MockAdOverlayState,
+} from '../bridge';
 import type { GameSettings } from '../types';
 import {
   IconClose,
@@ -17,13 +23,104 @@ import {
   IconStar,
   IconTubePlus,
   IconUndo,
+  IconWatchAd,
 } from './Icons';
+
+export const MockAdsOverlay: React.FC = () => {
+  const [state, setState] = useState<MockAdOverlayState>({
+    bannerVisible: false,
+    interstitialOpen: false,
+    rewardedOpen: false,
+  });
+  const [interSec, setInterSec] = useState(2);
+  const [rewardSec, setRewardSec] = useState(3);
+
+  useEffect(() => subscribeMockAds(setState), []);
+
+  useEffect(() => {
+    if (!state.interstitialOpen) return;
+    setInterSec(2);
+    const id = window.setInterval(() => {
+      setInterSec((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [state.interstitialOpen]);
+
+  useEffect(() => {
+    if (!state.rewardedOpen) return;
+    setRewardSec(3);
+    const id = window.setInterval(() => {
+      setRewardSec((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [state.rewardedOpen]);
+
+  return (
+    <>
+      {state.bannerVisible && (
+        <div className="mock-banner" role="region" aria-label="Test Banner Ad">
+          Test Banner Ad
+        </div>
+      )}
+
+      {state.interstitialOpen && (
+        <div className="mock-ad-fullscreen" role="dialog" aria-modal="true">
+          <div style={{ fontSize: 13, opacity: 0.65, letterSpacing: '0.08em', fontWeight: 800 }}>
+            PREVIEW BRIDGE
+          </div>
+          <h2 style={{ margin: 0, fontSize: 28, fontWeight: 900 }}>Test Interstitial Ad</h2>
+          <p style={{ margin: 0, opacity: 0.75, maxWidth: 280 }}>
+            Simulates a full-screen AdMob interstitial between levels.
+          </p>
+          <button
+            className="btn-primary"
+            disabled={interSec > 0}
+            onClick={() => resolveMockInterstitial()}
+          >
+            {interSec > 0 ? `Close in ${interSec}s` : 'Close Ad'}
+          </button>
+        </div>
+      )}
+
+      {state.rewardedOpen && (
+        <div className="mock-ad-fullscreen" role="dialog" aria-modal="true">
+          <div style={{ fontSize: 13, opacity: 0.65, letterSpacing: '0.08em', fontWeight: 800 }}>
+            PREVIEW BRIDGE
+          </div>
+          <h2 style={{ margin: 0, fontSize: 28, fontWeight: 900 }}>Test Rewarded Ad</h2>
+          <p style={{ margin: 0, opacity: 0.75, maxWidth: 290 }}>
+            {rewardSec > 0
+              ? `Watch for ${rewardSec}s to earn your reward.`
+              : 'Reward ready! Claim it below.'}
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%', maxWidth: 260 }}>
+            <button
+              className="btn-primary"
+              disabled={rewardSec > 0}
+              onClick={() => resolveMockRewarded(true)}
+            >
+              {rewardSec > 0 ? `Reward in ${rewardSec}s` : 'Claim Reward'}
+            </button>
+            {rewardSec > 0 && (
+              <button className="btn-secondary" onClick={() => resolveMockRewarded(false)}>
+                Close Early (No Reward)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
 
 interface WinModalProps {
   level: number;
   stars: number;
   coinsEarned: number;
+  adsEnabled: boolean;
+  doubled: boolean;
   onNext: () => void;
+  onDoubleCoins: () => void;
   onReplay: () => void;
 }
 
@@ -31,7 +128,10 @@ export const WinModal: React.FC<WinModalProps> = ({
   level,
   stars,
   coinsEarned,
+  adsEnabled,
+  doubled,
   onNext,
+  onDoubleCoins,
   onReplay,
 }) => {
   const confettiRef = useRef<HTMLCanvasElement | null>(null);
@@ -143,6 +243,13 @@ export const WinModal: React.FC<WinModalProps> = ({
               <IconPlay size={20} />
             </button>
 
+            {adsEnabled && !doubled && (
+              <button className="btn-accent" style={{ width: '100%' }} onClick={onDoubleCoins}>
+                <IconWatchAd size={20} />
+                <span>x2 Coins</span>
+              </button>
+            )}
+
             <button className="btn-secondary" style={{ width: '100%' }} onClick={onReplay}>
               <IconRestart size={18} />
               <span>Replay</span>
@@ -157,6 +264,7 @@ export const WinModal: React.FC<WinModalProps> = ({
 interface NoMovesModalProps {
   undosLeft: number;
   extraTubeUsed: boolean;
+  adsEnabled: boolean;
   onUndo: () => void;
   onGetUndos: () => void;
   onExtraTube: () => void;
@@ -167,6 +275,7 @@ interface NoMovesModalProps {
 export const NoMovesModal: React.FC<NoMovesModalProps> = ({
   undosLeft,
   extraTubeUsed,
+  adsEnabled,
   onUndo,
   onGetUndos,
   onExtraTube,
@@ -187,21 +296,21 @@ export const NoMovesModal: React.FC<NoMovesModalProps> = ({
           </button>
         ) : (
           <button className="btn-accent" style={{ width: '100%' }} onClick={onGetUndos}>
-            <IconCoin size={18} />
-            <span>+5 Undos ({COIN_PRICES.UNDO_REFILL})</span>
+            {adsEnabled ? <IconWatchAd size={18} /> : <IconCoin size={18} />}
+            <span>{adsEnabled ? 'Watch Ad: +5 Undos' : `+5 Undos (${COIN_PRICES.UNDO_REFILL})`}</span>
           </button>
         )}
 
         {!extraTubeUsed && (
           <button className="btn-primary" style={{ width: '100%' }} onClick={onExtraTube}>
-            <IconTubePlus size={18} />
-            <span>+1 Tube ({COIN_PRICES.EXTRA_TUBE})</span>
+            {adsEnabled ? <IconWatchAd size={18} /> : <IconTubePlus size={18} />}
+            <span>{adsEnabled ? 'Watch Ad: +1 Tube' : `+1 Tube (${COIN_PRICES.EXTRA_TUBE})`}</span>
           </button>
         )}
 
         <button className="btn-secondary" style={{ width: '100%' }} onClick={onSkip}>
-          <IconSkip size={18} />
-          <span>Skip Level ({COIN_PRICES.SKIP_LEVEL})</span>
+          {adsEnabled ? <IconWatchAd size={18} /> : <IconSkip size={18} />}
+          <span>{adsEnabled ? 'Watch Ad: Skip Level' : `Skip Level (${COIN_PRICES.SKIP_LEVEL})`}</span>
         </button>
 
         <button className="btn-secondary" style={{ width: '100%' }} onClick={onRestart}>
@@ -214,23 +323,28 @@ export const NoMovesModal: React.FC<NoMovesModalProps> = ({
 );
 
 interface TimeUpModalProps {
+  adsEnabled: boolean;
   onAddTime: () => void;
   onRetry: () => void;
 }
 
-export const TimeUpModal: React.FC<TimeUpModalProps> = ({ onAddTime, onRetry }) => (
+export const TimeUpModal: React.FC<TimeUpModalProps> = ({ adsEnabled, onAddTime, onRetry }) => (
   <div className="modal-backdrop" role="dialog" aria-modal="true">
     <div className="modal-card">
       <h2 className="modal-title" style={{ color: '#FF3B5C' }}>
         Time&apos;s Up!
       </h2>
       <p className="modal-body-text">
-        Add +{TIME_RUSH_EXTRA_SECONDS} seconds to finish the board or retry from the start.
+        Add +{TIME_RUSH_AD_BONUS_SECONDS} seconds to finish the board or retry from the start.
       </p>
       <div className="modal-actions">
         <button className="btn-primary" style={{ width: '100%' }} onClick={onAddTime}>
-          <IconCoin size={20} />
-          <span>+{TIME_RUSH_EXTRA_SECONDS}s ({COIN_PRICES.TIME_RUSH_EXTRA_SEC})</span>
+          {adsEnabled ? <IconWatchAd size={20} /> : <IconCoin size={20} />}
+          <span>
+            {adsEnabled
+              ? `Watch Ad: +${TIME_RUSH_AD_BONUS_SECONDS}s`
+              : `+${TIME_RUSH_AD_BONUS_SECONDS}s (${COIN_PRICES.TIME_RUSH_EXTRA_SEC})`}
+          </span>
         </button>
         <button className="btn-secondary" style={{ width: '100%' }} onClick={onRetry}>
           <IconRestart size={18} />
@@ -242,6 +356,7 @@ export const TimeUpModal: React.FC<TimeUpModalProps> = ({ onAddTime, onRetry }) 
 );
 
 interface PauseModalProps {
+  adsEnabled: boolean;
   onResume: () => void;
   onSkip: () => void;
   onRestart: () => void;
@@ -250,6 +365,7 @@ interface PauseModalProps {
 }
 
 export const PauseModal: React.FC<PauseModalProps> = ({
+  adsEnabled,
   onResume,
   onSkip,
   onRestart,
@@ -265,8 +381,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <span>Resume</span>
         </button>
         <button className="btn-accent" style={{ width: '100%' }} onClick={onSkip}>
-          <IconSkip size={18} />
-          <span>Skip Level ({COIN_PRICES.SKIP_LEVEL})</span>
+          {adsEnabled ? <IconWatchAd size={18} /> : <IconSkip size={18} />}
+          <span>{adsEnabled ? 'Watch Ad: Skip Level' : `Skip Level (${COIN_PRICES.SKIP_LEVEL})`}</span>
         </button>
         <button className="btn-secondary" style={{ width: '100%' }} onClick={onSkins}>
           <span>Change Skin</span>
@@ -285,13 +401,17 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
 interface DailyRewardModalProps {
   available: boolean;
-  onClaim: () => void;
+  adsEnabled: boolean;
+  onClaimBase: () => void;
+  onClaimTriple: () => void;
   onClose: () => void;
 }
 
 export const DailyRewardModal: React.FC<DailyRewardModalProps> = ({
   available,
-  onClaim,
+  adsEnabled,
+  onClaimBase,
+  onClaimTriple,
   onClose,
 }) => (
   <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
@@ -320,9 +440,15 @@ export const DailyRewardModal: React.FC<DailyRewardModalProps> = ({
             <span>+{COIN_PRICES.DAILY_REWARD_COINS}</span>
           </div>
           <div className="modal-actions">
-            <button className="btn-primary" style={{ width: '100%' }} onClick={onClaim}>
+            <button className="btn-primary" style={{ width: '100%' }} onClick={onClaimBase}>
               <span>Claim +{COIN_PRICES.DAILY_REWARD_COINS}</span>
             </button>
+            {adsEnabled && (
+              <button className="btn-accent" style={{ width: '100%' }} onClick={onClaimTriple}>
+                <IconWatchAd size={18} />
+                <span>x3 (+{COIN_PRICES.DAILY_REWARD_COINS * 3} Coins)</span>
+              </button>
+            )}
           </div>
         </>
       ) : (

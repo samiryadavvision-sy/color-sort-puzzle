@@ -1,6 +1,6 @@
 # Color Sort Puzzle
 
-**Color Sort Puzzle** is a 100% offline, ad-free, mobile-first color-sorting puzzle game built with React, TypeScript, HTML5 Canvas 2D, and Web Audio API synthesis.
+**Color Sort Puzzle** is a 100% offline, mobile-first color-sorting puzzle game built with React, TypeScript, HTML5 Canvas 2D, and Web Audio API synthesis.
 
 ## Game Modes & Skins
 
@@ -17,6 +17,15 @@
    - **Arcade Neon**: Neon-outlined tubes and synthwave grid with a countdown timer and combo bonuses.
    - **Gold Rush**: Gold-rimmed tubes with minted coin-style balls.
 
+## `window.GameBridge` Integration
+
+All native Android WebView and AdMob communication flows through `src/bridge.ts` and `src/App.tsx` using `window.GameBridge`:
+- **Startup & Preview Fallback**: `initGameBridge()` attaches a browser-only mock bridge if `window.GameBridge` is absent (rendered by `MockAdsOverlay` in `src/components/Overlays.tsx`).
+- **Banner Ads**: `ensureBannerShown()` calls `window.GameBridge.showBanner()` when the Home screen first appears, and `src/App.tsx` listens to `gamebridge:banner` to update `--ad-h`.
+- **Interstitials**: `maybeShowInterstitialOnNext()` calls `window.GameBridge.showInterstitial()` between levels when tapping **NEXT**, obeying `firstInterstitialLevel`, `interstitialEvery`, `interstitialMinGapSec`, and skipping after rewarded ads.
+- **Rewarded Ads**: `requestRewardedAd()` calls `window.GameBridge.showRewarded()` for `+1 Tube`, `+5 Undos`, `Hint`, `Skip Level`, `x2 Coins`, `Skin Unlock`, `Time Rush +15s`, `Mystery Reveal All`, and `x3 Daily Reward`.
+- **Lifecycle Events**: `src/App.tsx` handles `gamebridge:back` (closing dialogs, navigating back, and showing the exit confirmation calling `window.GameBridge.exitApp()`), `gamebridge:pause`, and `gamebridge:resume`.
+
 ## Configuration (`src/config.ts`)
 
 Edit `src/config.ts` to customize:
@@ -24,3 +33,4 @@ Edit `src/config.ts` to customize:
 - `ITEM_COLORS` (12 colors + color-blind symbols)
 - `DIFFICULTY_TABLE` (color counts and empty tubes from Level 1 to 1000)
 - `COIN_PRICES` (rewards, skin prices, and power-up costs)
+- `DEFAULT_AD_CONFIG` (fallback `window.GameBridge.config` values)

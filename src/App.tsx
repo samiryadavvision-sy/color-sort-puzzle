@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio';
-import { initGameBridge } from './bridge';
+import {
+  ensureBannerShown,
+  getAdConfig,
+  initGameBridge,
+  maybeShowInterstitialOnNext,
+  requestRewardedAd,
+  setBannerHeightCss,
+} from './bridge';
 import { GameBoard, type GameBoardHandle } from './components/GameBoard';
 import {
   IconBack,
@@ -18,11 +25,13 @@ import {
   IconStar,
   IconTubePlus,
   IconUndo,
+  IconWatchAd,
 } from './components/Icons';
 import { MiniPreview, SplashTubeArt } from './components/MiniPreview';
 import {
   ConfirmModal,
   DailyRewardModal,
+  MockAdsOverlay,
   NoMovesModal,
   PauseModal,
   SettingsModal,
@@ -35,8 +44,8 @@ import {
   GAME_MODES,
   GAME_NAME,
   MAX_LEVEL,
+  TIME_RUSH_AD_BONUS_SECONDS,
   TIME_RUSH_BASE_SECONDS,
-  TIME_RUSH_EXTRA_SECONDS,
   TIME_RUSH_PER_COLOR_SECONDS,
   TIME_RUSH_TUBE_BONUS_SECONDS,
   TUBE_CAPACITY,
@@ -70,6 +79,8 @@ interface WinState {
   level: number;
   stars: number;
   coinsEarned: number;
+  doubled: boolean;
+  watchedRewarded: boolean;
 }
 
 const LEVELS_PER_PAGE = 50;
@@ -120,6 +131,8 @@ export default function App() {
   const pendingWinTimerRef = useRef<number | null>(null);
   const pendingDeadlockTimerRef = useRef<number | null>(null);
 
+  const adsEnabled = getAdConfig().adsEnabled;
+
   // Persist save state
   useEffect(() => {
     writeSaveData(save);
@@ -137,12 +150,13 @@ export default function App() {
     }, 2200);
   }, []);
 
-  // Initialize Bridge & Splash timer
+  // Initialize GameBridge & Splash timer
   useEffect(() => {
     initGameBridge();
     const fadeTimer = window.setTimeout(() => setSplashFading(true), 1050);
     const hideTimer = window.setTimeout(() => {
       setShowSplash(false);
+      ensureBannerShown();
     }, 1350);
     return () => {
       window.clearTimeout(fadeTimer);
@@ -159,8 +173,14 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', onFirstTap);
   }, []);
 
-  // Pause/resume and visibilitychange listeners
+  // Bridge banner, pause/resume, and visibilitychange listeners
   useEffect(() => {
+    const onBanner = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ height?: number }>).detail;
+      if (detail && typeof detail.height === 'number') {
+        setBannerHeightCss(detail.height);
+      }
+    };
     const onPause = () => {
       setAppPaused(true);
       soundEngine.setPaused(true);
@@ -175,10 +195,12 @@ export default function App() {
       soundEngine.setPaused(hidden);
     };
 
+    window.addEventListener('gamebridge:banner', onBanner);
     window.addEventListener('gamebridge:pause', onPause);
     window.addEventListener('gamebridge:resume', onResume);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('gamebridge:banner', onBanner);
       window.removeEventListener('gamebridge:pause', onPause);
       window.removeEventListener('gamebridge:resume', onResume);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -501,6 +523,8 @@ export default function App() {
             level: activeLevelNum,
             stars,
             coinsEarned: earned,
+            doubled: false,
+            watchedRewarded: false,
           });
         }, activeMode === 'water' ? 480 : 280);
         return;
@@ -529,8 +553,21 @@ export default function App() {
     ]
   );
 
-  // Coin Powerups
-  const spendCoins = (coinCost: number, onSuccess: () => void): boolean => {
+  // Rewarded / Coin Powerups
+  const triggerAdOrCoins = async (
+    coinCost: number,
+    onSuccess: () => void
+  ): Promise<boolean> => {
+    if (adsEnabled) {
+      const earned = await requestRewardedAd();
+      if (!earned) {
+        showToast('Ad not ready, try again');
+        return false;
+      }
+      onSuccess();
+      return true;
+    }
+
     if (save.coins < coinCost) {
       showToast(`Need ${coinCost} coins`);
       return false;
@@ -559,7 +596,7 @@ export default function App() {
       return;
     }
 
-    spendCoins(COIN_PRICES.UNDO_REFILL, () => {
+    void triggerAdOrCoins(COIN_PRICES.UNDO_REFILL, () => {
       setUndosLeft(5);
       setNoMovesOpen(false);
       showToast('+5 Undos added!');
@@ -568,7 +605,7 @@ export default function App() {
   };
 
   const handleGetMoreUndos = () => {
-    spendCoins(COIN_PRICES.UNDO_REFILL, () => {
+    void triggerAdOrCoins(COIN_PRICES.UNDO_REFILL, () => {
       setUndosLeft((u) => u + 5);
       showToast('+5 Undos added!');
       soundEngine.playCoin();
@@ -577,7 +614,7 @@ export default function App() {
 
   const handleExtraTube = () => {
     if (extraTubeUsed) return;
-    spendCoins(COIN_PRICES.EXTRA_TUBE, () => {
+    void triggerAdOrCoins(COIN_PRICES.EXTRA_TUBE, () => {
       setTubes((prev) => [...prev, []]);
       setRevealedMask((prev) => [...prev, []]);
       setExtraTubeUsed(true);
@@ -593,7 +630,7 @@ export default function App() {
       showToast('No hint available — try Undo or +Tube');
       return;
     }
-    spendCoins(COIN_PRICES.HINT, () => {
+    void triggerAdOrCoins(COIN_PRICES.HINT, () => {
       setHintMove(move);
       setSelectedTube(move[0]);
       soundEngine.playReveal();
@@ -606,7 +643,7 @@ export default function App() {
       showToast('All items already revealed');
       return;
     }
-    spendCoins(COIN_PRICES.REVEAL_ALL, () => {
+    void triggerAdOrCoins(COIN_PRICES.REVEAL_ALL, () => {
       setRevealedMask((prev) => prev.map((m) => m.map(() => true)));
       soundEngine.playReveal();
       showToast('All mystery items revealed!');
@@ -614,7 +651,7 @@ export default function App() {
   };
 
   const handleSkipLevel = () => {
-    spendCoins(COIN_PRICES.SKIP_LEVEL, () => {
+    void triggerAdOrCoins(COIN_PRICES.SKIP_LEVEL, () => {
       const nextLvl = Math.min(MAX_LEVEL, activeLevelNum + 1);
       setSave((prev) => ({
         ...prev,
@@ -629,32 +666,74 @@ export default function App() {
   };
 
   const handleTimeUpAddTime = () => {
-    spendCoins(COIN_PRICES.TIME_RUSH_EXTRA_SEC, () => {
-      setTimeLeft((t) => t + TIME_RUSH_EXTRA_SECONDS);
+    void triggerAdOrCoins(COIN_PRICES.TIME_RUSH_EXTRA_SEC, () => {
+      setTimeLeft((t) => t + TIME_RUSH_AD_BONUS_SECONDS);
       setTimeUpOpen(false);
       soundEngine.playCoin();
-      showToast(`+${TIME_RUSH_EXTRA_SECONDS}s added!`);
+      showToast(`+${TIME_RUSH_AD_BONUS_SECONDS}s added!`);
     });
   };
 
-  const handleWinNext = () => {
+  const handleWinDoubleCoins = async () => {
+    if (!winState || winState.doubled) return;
+    const earned = await requestRewardedAd();
+    if (!earned) {
+      showToast('Ad not ready, try again');
+      return;
+    }
+    const bonus = winState.coinsEarned;
+    setSave((prev) => ({ ...prev, coins: prev.coins + bonus }));
+    setWinState((prev) =>
+      prev
+        ? {
+            ...prev,
+            coinsEarned: prev.coinsEarned + bonus,
+            doubled: true,
+            watchedRewarded: true,
+          }
+        : null
+    );
+    soundEngine.playCoin();
+  };
+
+  const handleWinNext = async () => {
     if (!winState) return;
     const completed = winState.level;
+    const watchedRewarded = winState.watchedRewarded;
     setWinState(null);
+    await maybeShowInterstitialOnNext(completed, watchedRewarded);
     const nextLvl = Math.min(MAX_LEVEL, completed + 1);
     startLevel(activeMode, nextLvl);
   };
 
-  const handleClaimDaily = () => {
+  const handleClaimDaily = (triple: boolean) => {
     if (!isDailyRewardAvailable(save)) return;
-    setSave((prev) => ({
-      ...prev,
-      coins: prev.coins + COIN_PRICES.DAILY_REWARD_COINS,
-      lastDailyRewardDate: getTodayKey(),
-    }));
-    soundEngine.playCoin();
-    setDailyOpen(false);
-    showToast(`+${COIN_PRICES.DAILY_REWARD_COINS} coins claimed!`);
+    if (!triple) {
+      setSave((prev) => ({
+        ...prev,
+        coins: prev.coins + COIN_PRICES.DAILY_REWARD_COINS,
+        lastDailyRewardDate: getTodayKey(),
+      }));
+      soundEngine.playCoin();
+      setDailyOpen(false);
+      showToast(`+${COIN_PRICES.DAILY_REWARD_COINS} coins claimed!`);
+      return;
+    }
+    void requestRewardedAd().then((ok) => {
+      if (!ok) {
+        showToast('Ad not ready, try again');
+        return;
+      }
+      const amt = COIN_PRICES.DAILY_REWARD_COINS * 3;
+      setSave((prev) => ({
+        ...prev,
+        coins: prev.coins + amt,
+        lastDailyRewardDate: getTodayKey(),
+      }));
+      soundEngine.playCoin();
+      setDailyOpen(false);
+      showToast(`+${amt} coins claimed!`);
+    });
   };
 
   const handleToggleSetting = (key: keyof GameSettings) => {
@@ -676,6 +755,27 @@ export default function App() {
     setSave((prev) => ({
       ...prev,
       coins: prev.coins - COIN_PRICES.SKIN_UNLOCK,
+      unlockedSkins: {
+        ...prev.unlockedSkins,
+        [mode]: Array.from(new Set([...prev.unlockedSkins[mode], skinId])),
+      },
+      selectedSkin: {
+        ...prev.selectedSkin,
+        [mode]: skinId,
+      },
+    }));
+    soundEngine.playCoin();
+    showToast('Skin unlocked!');
+  };
+
+  const handleUnlockSkinAd = async (mode: GameModeId, skinId: string) => {
+    const ok = await requestRewardedAd();
+    if (!ok) {
+      showToast('Ad not ready, try again');
+      return;
+    }
+    setSave((prev) => ({
+      ...prev,
       unlockedSkins: {
         ...prev.unlockedSkins,
         [mode]: Array.from(new Set([...prev.unlockedSkins[mode], skinId])),
@@ -1021,14 +1121,26 @@ export default function App() {
                           <span>Select</span>
                         </button>
                       ) : (
-                        <button
-                          className="btn-primary"
-                          style={{ width: '100%' }}
-                          onClick={() => handleUnlockSkinCoins(activeMode, skin.id)}
-                        >
-                          <IconCoin size={20} />
-                          <span>Unlock · {COIN_PRICES.SKIN_UNLOCK}</span>
-                        </button>
+                        <>
+                          <button
+                            className="btn-primary"
+                            style={{ width: '100%' }}
+                            onClick={() => handleUnlockSkinCoins(activeMode, skin.id)}
+                          >
+                            <IconCoin size={20} />
+                            <span>Unlock · {COIN_PRICES.SKIN_UNLOCK}</span>
+                          </button>
+                          {adsEnabled && (
+                            <button
+                              className="btn-accent"
+                              style={{ width: '100%' }}
+                              onClick={() => void handleUnlockSkinAd(activeMode, skin.id)}
+                            >
+                              <IconWatchAd size={18} />
+                              <span>Watch Ad: Unlock</span>
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -1136,8 +1248,8 @@ export default function App() {
               >
                 <IconUndo size={20} />
                 <span>Undo</span>
-                <span className="action-badge tabular-nums">
-                  {undosLeft > 0 ? undosLeft : COIN_PRICES.UNDO_REFILL}
+                <span className={`action-badge tabular-nums ${undosLeft === 0 && adsEnabled ? 'ad-badge' : ''}`}>
+                  {undosLeft > 0 ? undosLeft : adsEnabled ? <IconWatchAd size={12} /> : COIN_PRICES.UNDO_REFILL}
                 </span>
               </button>
 
@@ -1158,7 +1270,9 @@ export default function App() {
               >
                 <IconHint size={20} />
                 <span>Hint</span>
-                <span className="action-badge tabular-nums">{COIN_PRICES.HINT}</span>
+                <span className={`action-badge tabular-nums ${adsEnabled ? 'ad-badge' : ''}`}>
+                  {adsEnabled ? <IconWatchAd size={12} /> : COIN_PRICES.HINT}
+                </span>
               </button>
 
               <button
@@ -1169,7 +1283,9 @@ export default function App() {
                 <IconTubePlus size={20} />
                 <span>+Tube</span>
                 {!extraTubeUsed && (
-                  <span className="action-badge tabular-nums">{COIN_PRICES.EXTRA_TUBE}</span>
+                  <span className={`action-badge tabular-nums ${adsEnabled ? 'ad-badge' : ''}`}>
+                    {adsEnabled ? <IconWatchAd size={12} /> : COIN_PRICES.EXTRA_TUBE}
+                  </span>
                 )}
               </button>
 
@@ -1182,7 +1298,9 @@ export default function App() {
                   <IconEye size={20} />
                   <span>Reveal</span>
                   {hasHiddenMystery && (
-                    <span className="action-badge tabular-nums">{COIN_PRICES.REVEAL_ALL}</span>
+                    <span className={`action-badge tabular-nums ${adsEnabled ? 'ad-badge' : ''}`}>
+                      {adsEnabled ? <IconWatchAd size={12} /> : COIN_PRICES.REVEAL_ALL}
+                    </span>
                   )}
                 </button>
               )}
@@ -1197,7 +1315,10 @@ export default function App() {
           level={winState.level}
           stars={winState.stars}
           coinsEarned={winState.coinsEarned}
-          onNext={handleWinNext}
+          adsEnabled={adsEnabled}
+          doubled={winState.doubled}
+          onNext={() => void handleWinNext()}
+          onDoubleCoins={() => void handleWinDoubleCoins()}
           onReplay={() => {
             soundEngine.playTap();
             startLevel(activeMode, activeLevelNum);
@@ -1209,6 +1330,7 @@ export default function App() {
         <NoMovesModal
           undosLeft={undosLeft}
           extraTubeUsed={extraTubeUsed}
+          adsEnabled={adsEnabled}
           onUndo={handleUndo}
           onGetUndos={handleGetMoreUndos}
           onExtraTube={handleExtraTube}
@@ -1222,6 +1344,7 @@ export default function App() {
 
       {timeUpOpen && (
         <TimeUpModal
+          adsEnabled={adsEnabled}
           onAddTime={handleTimeUpAddTime}
           onRetry={() => {
             soundEngine.playTap();
@@ -1232,6 +1355,7 @@ export default function App() {
 
       {pauseOpen && (
         <PauseModal
+          adsEnabled={adsEnabled}
           onResume={() => setPauseOpen(false)}
           onSkip={() => {
             setPauseOpen(false);
@@ -1257,7 +1381,9 @@ export default function App() {
       {dailyOpen && (
         <DailyRewardModal
           available={dailyAvailable}
-          onClaim={handleClaimDaily}
+          adsEnabled={adsEnabled}
+          onClaimBase={() => handleClaimDaily(false)}
+          onClaimTriple={() => handleClaimDaily(true)}
           onClose={() => setDailyOpen(false)}
         />
       )}
@@ -1307,6 +1433,8 @@ export default function App() {
           <div className="toast-box">{toastMsg}</div>
         </div>
       )}
+
+      <MockAdsOverlay />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import type { GameModeId, ModeDefinition } from './types';
+import type { GameModeId, GameBridgeConfig, ModeDefinition } from './types';
 
 export const GAME_NAME = 'Color Sort Puzzle';
 export const APP_VERSION = '1.0.0';
@@ -91,7 +91,14 @@ export const COIN_PRICES = {
 export const TIME_RUSH_BASE_SECONDS = 45;
 export const TIME_RUSH_PER_COLOR_SECONDS = 5;
 export const TIME_RUSH_TUBE_BONUS_SECONDS = 3;
-export const TIME_RUSH_EXTRA_SECONDS = 15;
+export const TIME_RUSH_AD_BONUS_SECONDS = 15;
+
+export const DEFAULT_AD_CONFIG: GameBridgeConfig = {
+  adsEnabled: true,
+  interstitialEvery: 3,
+  interstitialMinGapSec: 90,
+  firstInterstitialLevel: 3,
+};
 
 export const GAME_MODES: ModeDefinition[] = [
   {

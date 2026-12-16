@@ -47,9 +47,21 @@ export interface GeneratedLevel {
   solution: Array<[number, number]>;
 }
 
+export interface GameBridgeConfig {
+  adsEnabled: boolean;
+  interstitialEvery: number;
+  interstitialMinGapSec: number;
+  firstInterstitialLevel: number;
+}
+
 export interface GameBridge {
   isNative: boolean;
+  showBanner(): void;
+  hideBanner(): void;
+  showInterstitial(): Promise<void>;
+  showRewarded(): Promise<boolean>;
   exitApp(): void;
+  config: GameBridgeConfig;
 }
 
 declare global {

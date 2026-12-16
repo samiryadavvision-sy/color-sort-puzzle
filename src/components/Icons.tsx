@@ -74,6 +74,13 @@ export const IconTubePlus: React.FC<IconProps> = ({ size = 22, color = 'currentC
   </svg>
 );
 
+export const IconWatchAd: React.FC<IconProps> = ({ size = 16, color = 'currentColor' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="2" y="5" width="20" height="14" rx="3" />
+    <polygon points="10 9 16 12 10 15" fill={color} stroke="none" />
+  </svg>
+);
+
 export const IconPlay: React.FC<IconProps> = ({ size = 22, color = 'currentColor' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
     <path d="M7 4.8c0-.9 1-1.5 1.8-1l11.4 7.2c.7.5.7 1.5 0 2L8.8 20.2c-.8.5-1.8-.1-1.8-1V4.8z" />
