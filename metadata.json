@@ -1,0 +1,8 @@
+{
+  "name": "Color Sort Mania",
+  "description": "A vibrant offline color-sorting puzzle game with 4 game modes, 8 skins, and deterministic solvable levels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
